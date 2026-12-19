@@ -397,7 +397,7 @@ const BG_PRESETS = [
 ];
 
 const GLOBAL_SYNC = {
-  chatDbUrl: "", // Dán URL Firebase Realtime Database để đồng bộ chat + kỷ lục Rắn mọi máy
+  chatDbUrl: "", // Dán URL Firebase Realtime Database để đồng bộ mắt xem + chat + kỷ lục Rắn mọi máy
   chatRoom: "thuongquang_main",
   snakeBoardKey: "thuongquang_snake_best",
   viewNamespace: "thuongquang_kho_char",
@@ -407,6 +407,7 @@ const GLOBAL_SYNC = {
 const KEY_DATA = "ggai_vault_chars_v2";
 const KEY_FAVS = "ggai_vault_favs_v2";
 const KEY_VIEWS = "ggai_vault_views_v1";
+const KEY_VIEW_SESSION = "ggai_vault_view_counted_v1";
 const KEY_SNAKE_BEST = "ggai_snake_best_v1";
 const KEY_CHAT_LOGS = "tq_players_chat_v1";
 const KEY_CHAT_NICK = "tq_players_nick_v1";
@@ -426,13 +427,42 @@ const saveFavs = () => localStorage.setItem(KEY_FAVS, JSON.stringify([...favs]))
 const toast = (msg) => { const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(window._tt); window._tt = setTimeout(() => t.style.display = "none", 2200); };
 const dbBase = () => GLOBAL_SYNC.chatDbUrl.trim().replace(/\/+$/, "");
 
-// 1. Mắt xem toàn cục (dự phòng cục bộ)
+// 1. Mắt xem online (ưu tiên Firebase Realtime Database, dự phòng cục bộ)
 async function initGlobalViews() {
-  const localViews = Number(localStorage.getItem(KEY_VIEWS) || "0") + 1;
-  localStorage.setItem(KEY_VIEWS, String(localViews));
+  const alreadyCounted = sessionStorage.getItem(KEY_VIEW_SESSION) === "1";
+  const prevLocal = Number(localStorage.getItem(KEY_VIEWS) || "0");
+  const localViews = alreadyCounted ? prevLocal : prevLocal + 1;
+  if (!alreadyCounted) {
+    localStorage.setItem(KEY_VIEWS, String(localViews));
+    sessionStorage.setItem(KEY_VIEW_SESSION, "1");
+  }
   $("viewCounter").textContent = `👁️ ${localViews} lượt (máy này)`;
+
+  const base = dbBase();
+  if (base) {
+    try {
+      const url = `${base}/stats/${encodeURIComponent(GLOBAL_SYNC.viewKey)}.json`;
+      const curRes = await fetch(url);
+      const curVal = curRes.ok ? Number(await curRes.json()) : 0;
+      const safeCur = Number.isFinite(curVal) ? curVal : 0;
+      const nextVal = alreadyCounted ? safeCur : safeCur + 1;
+      if (!alreadyCounted) {
+        await fetch(url, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(nextVal)
+        });
+      }
+      $("viewCounter").textContent = `👁️ ${nextVal} lượt (toàn bộ)`;
+      return;
+    } catch (_) {}
+  }
+
   try {
-    const res = await fetch(`https://api.counterapi.dev/v1/${encodeURIComponent(GLOBAL_SYNC.viewNamespace)}/${encodeURIComponent(GLOBAL_SYNC.viewKey)}/up`);
+    const endpoint = alreadyCounted
+      ? `https://api.counterapi.dev/v1/${encodeURIComponent(GLOBAL_SYNC.viewNamespace)}/${encodeURIComponent(GLOBAL_SYNC.viewKey)}`
+      : `https://api.counterapi.dev/v1/${encodeURIComponent(GLOBAL_SYNC.viewNamespace)}/${encodeURIComponent(GLOBAL_SYNC.viewKey)}/up`;
+    const res = await fetch(endpoint);
     if (!res.ok) return;
     const data = await res.json();
     const total = Number(data?.count ?? data?.value);
